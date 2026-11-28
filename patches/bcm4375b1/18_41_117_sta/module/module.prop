@@ -1,0 +1,6 @@
+id=nexmon_s20_4375b1
+name=nexmon S20 (BCM4375B1 18.41.117)
+version=v1
+versionCode=1
+author=ssch71
+description=Replaces the BCM4375B1 Wi-Fi STA firmware (18.41.117) with a nexmon-patched build for monitor mode and frame injection, and installs nexutil. Keep a stock firmware backup; remove this module to restore.

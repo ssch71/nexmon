@@ -1,0 +1,106 @@
+name: Build S20 nexmon module (BCM4375B1 18.41.117)
+
+# Builds the nexmon-patched Wi-Fi firmware for the Galaxy S20 (BCM4375B1,
+# firmware 18.41.117) and packages it, together with nexutil (arm64), as a
+# flashable KernelSU/Magisk module. Download the zip from this run's artifacts.
+#
+# nexmon ships its own ARM toolchain and gcc plugin under buildtools/, so the
+# checkout already has the compiler. This still may need a tweak or two the
+# first time; read the failing step's log and report it.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'patches/bcm4375b1/18_41_117_sta/**'
+      - '.github/workflows/build-s20-nexmon-module.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git gawk flex bison libssl-dev qpdf adb zip \
+            build-essential gcc-multilib g++-multilib \
+            gcc-11 g++-11 gcc-11-plugin-dev
+
+      - name: Build nexmon buildtools and extract firmware
+        run: |
+          set -e
+          source ./setup_env.sh
+          # Use the committed plugin/toolchain; only rebuild the plugin if the
+          # bundled one fails to load. Extract ucode/templateram for 18.41.117.
+          make -C buildtools || true
+          make -C firmwares/bcm4375b1/18_41_117_sta
+
+      - name: Build patched firmware (bcmdhd_sta.bin_b1)
+        run: |
+          set -e
+          source ./setup_env.sh
+          cd patches/bcm4375b1/18_41_117_sta/nexmon
+          make clean || true
+          make
+          ls -l bcmdhd_sta.bin_b1
+          echo "FW_MD5=$(md5sum bcmdhd_sta.bin_b1 | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Set up Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26d
+
+      - name: Build nexutil (arm64)
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -e
+          source ./setup_env.sh
+          TC=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+          cd utilities/libnexio && make clean || true
+          cd ../nexutil
+          # Android aarch64, API 30; libnexio is built alongside by the Makefile.
+          make clean || true
+          make \
+            CC="$TC/aarch64-linux-android30-clang" \
+            LDFLAGS="-static" \
+            nexutil || \
+          "$TC/aarch64-linux-android30-clang" -static -I. -I../libnexio \
+            nexutil.c ../libnexio/libnexio.c -o nexutil
+          file nexutil
+          ls -l nexutil
+
+      - name: Assemble the KernelSU module
+        run: |
+          set -e
+          MOD=patches/bcm4375b1/18_41_117_sta/module
+          STAGE=build/module
+          rm -rf "$STAGE"; mkdir -p "$STAGE"
+          cp -a "$MOD"/. "$STAGE"/
+          rm -f "$STAGE"/system/vendor/firmware/.gitkeep "$STAGE"/system/bin/.gitkeep
+          mkdir -p "$STAGE"/system/vendor/firmware "$STAGE"/system/bin
+          cp patches/bcm4375b1/18_41_117_sta/nexmon/bcmdhd_sta.bin_b1 \
+             "$STAGE"/system/vendor/firmware/bcmdhd_sta.bin_b1
+          cp utilities/nexutil/nexutil "$STAGE"/system/bin/nexutil
+          # stamp the module version with the build number
+          sed -i "s/^versionCode=.*/versionCode=${GITHUB_RUN_NUMBER}/" "$STAGE"/module.prop
+          sed -i "s/^version=.*/version=v1-${GITHUB_RUN_NUMBER} (${FW_MD5:0:8})/" "$STAGE"/module.prop
+          cd "$STAGE"
+          zip -qr9 "$GITHUB_WORKSPACE/nexmon_s20_4375b1_117.zip" .
+          cd "$GITHUB_WORKSPACE"
+          unzip -l nexmon_s20_4375b1_117.zip
+
+      - name: Upload module
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexmon_s20_4375b1_117
+          path: nexmon_s20_4375b1_117.zip
+          retention-days: 14

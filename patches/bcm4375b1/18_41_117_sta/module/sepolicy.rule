@@ -1,0 +1,7 @@
+# nexutil talks to the Wi-Fi driver through ioctls on a netlink/socket.
+# Running it from the su (magisk/ksu) domain usually works without extra
+# rules; these allow it from the generic shell domain too. If monitor mode
+# still fails with avc denials, check `dmesg | grep avc` and, as a last
+# resort, set the device permissive while testing.
+allow shell self netlink_socket { create bind read write };
+allow shell self socket { create bind read write ioctl };
