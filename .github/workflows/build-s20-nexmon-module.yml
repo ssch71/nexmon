@@ -58,25 +58,33 @@ jobs:
         with:
           ndk-version: r26d
 
-      - name: Build nexutil (arm64)
+      - name: Build nexutil (arm64-v8a via ndk-build)
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
           set -e
           source ./setup_env.sh
-          TC=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
-          cd utilities/libnexio && make clean || true
-          cd ../nexutil
-          # Android aarch64, API 30; libnexio is built alongside by the Makefile.
-          make clean || true
-          make \
-            CC="$TC/aarch64-linux-android30-clang" \
-            LDFLAGS="-static" \
-            nexutil || \
-          "$TC/aarch64-linux-android30-clang" -static -I. -I../libnexio \
-            nexutil.c ../libnexio/libnexio.c -o nexutil
-          file nexutil
-          ls -l nexutil
+          export NDK_ROOT="$ANDROID_NDK_HOME"
+          GITV=$(git describe --always --tags 2>/dev/null || echo nexmon)
+          # nexutil links libargp (argp for bionic) and libnexio; build each for
+          # arm64-v8a only (armeabi was dropped from the NDK) through ndk-build,
+          # which is how nexmon drives this, then pick the arm64 binary.
+          ndk () {
+            ( cd "utilities/$1" && \
+              "$NDK_ROOT/ndk-build" \
+                NDK_PROJECT_PATH=. NDK_APPLICATION_MK=`pwd`/Application.mk \
+                NDK_APP_OUT=. NDK_LIBS_OUT=./libs \
+                APP_ABI=arm64-v8a APP_PLATFORM=android-21 \
+                GIT_VERSION="$GITV" )
+          }
+          ndk libargp
+          ndk libnexio
+          ndk nexutil
+          BIN=$(find utilities/nexutil -type f -name nexutil -path '*arm64*' | head -1)
+          echo "nexutil at: $BIN"
+          test -n "$BIN"
+          file "$BIN"
+          cp "$BIN" utilities/nexutil/nexutil
 
       - name: Assemble the KernelSU module
         run: |
